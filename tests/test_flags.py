@@ -1,3 +1,4 @@
+import itertools
 import json
 import threading
 import urllib.error
@@ -45,7 +46,7 @@ def test_bucketing_is_sticky_even_and_only_moves_users_forward(buckets):
     for stage in range(len(flag.canary.stages)):
         flag.canary.stage = stage
         on.append({u for u in range(3000) if flag.evaluate(f"u{u}")[0] == "candidate"})
-    assert all(a <= b for a, b in zip(on, on[1:])) and 0 < len(on[0]) < len(on[-1])
+    assert all(a <= b for a, b in itertools.pairwise(on)) and 0 < len(on[0]) < len(on[-1])
 
 
 def test_rules_kill_switch_and_which_scores_count():

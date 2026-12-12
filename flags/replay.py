@@ -110,10 +110,10 @@ def bench(runs=100):
     horizon = len(ROLLOUT["stages"]) * ROLLOUT["stage_requests"]
     pct = lambda x: f"{100 * x:.1f}%"
     upgrades, lines = [], ["## Upgrades", "",
-        f"{runs} replays each, {horizon:,} requests, candidate on {'/'.join(map(str, ROLLOUT['stages']))}% of users "
+        (f"{runs} replays each, {horizon:,} requests, candidate on {'/'.join(map(str, ROLLOUT['stages']))}% of users "
         f"for {ROLLOUT['stage_requests']:,} requests per stage. Extra wrong answers: served by the candidate beyond "
         "what control would have got wrong (median over replays); a direct switch is every request on the candidate. "
-        f"Tolerance {100 * Canary.tolerance:g} points.", "",
+        f"Tolerance {100 * Canary.tolerance:g} points."), "",
         "| Upgrade | Overall | Guardrails | Rolled back | Median rollback | Candidate requests (median) | Extra wrong answers | Direct switch |",
         "|---|---|---|---|---|---|---|---|"]
     for base, cand in cfg["pairs"]:
@@ -138,8 +138,8 @@ def bench(runs=100):
                          f"{row['median_served']:,.0f} | {row['median_extra_wrong']:,.0f} | {row['direct_switch_extra_wrong']:,.0f} |")
     aa, versions = [], list(cfg["versions"])
     lines += ["", "## Identical candidate (A/A): false rollbacks", "",
-              f"Each of the {len(versions)} versions against itself, {runs} replays each; every rollback is a false alarm. "
-              f"Tolerance 0, so the candidate sits exactly on the line the test guards, the hardest case. Target: under {pct(Canary.alpha)}.", "",
+              (f"Each of the {len(versions)} versions against itself, {runs} replays each; every rollback is a false alarm. "
+              f"Tolerance 0, so the candidate sits exactly on the line the test guards, the hardest case. Target: under {pct(Canary.alpha)}."), "",
               "| Test | Guardrails | False rollbacks | 95% interval |", "|---|---|---|---|"]
     pools = [load_pool(v, v) for v in versions]
     for method, label in (("always_valid", "always-valid (this project)"), ("naive", "fixed-sample test re-run every 50 requests")):
