@@ -1,16 +1,16 @@
 <!doctype html>
-<html lang="en" data-scene="canary" data-look="sora" data-hero="right" data-card="brutal" data-motif="diag" data-backdrop="grid" data-world="neon">
+<html lang="en" data-scene="canary" data-look="sora" data-hero="right" data-card="brutal" data-motif="diag" data-backdrop="grid" data-world="neon" data-live data-theme="dark">
 <head>
   <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; frame-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob:; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; frame-src 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; upgrade-insecure-requests">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Feature Flags · Umer Hashmi</title>
-  <meta name="description" content="Canary rollouts for model upgrades with an always-valid sequential test: roll a real upgrade out in your browser and watch the guardrails.">
+  <meta name="description" content="Release a new AI model to 1% of users, watch the evidence build and see it taken back by itself when it is worse. Runs in your browser on six real model upgrades, with a test that stays honest however often you check it.">
   <meta name="theme-color" content="#7963d2">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Umer Hashmi · projects">
   <meta property="og:title" content="AI Feature Flags · Umer Hashmi">
-  <meta property="og:description" content="Canary rollouts for model upgrades with an always-valid sequential test: roll a real upgrade out in your browser and watch the guardrails.">
+  <meta property="og:description" content="Release a new AI model to 1% of users and watch it get taken back by itself when it is worse. Six real model upgrades, live in your browser.">
   <meta property="og:url" content="https://umer-78.github.io/ai-feature-flags/">
   <meta property="og:image" content="https://umer-78.github.io/ai-feature-flags/og.jpg">
   <meta property="og:image:alt" content="AI Feature Flags: the live demo">
@@ -19,51 +19,91 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600&family=Fira+Code:wght@400;600&display=swap" id="fx-fonts">
   <link rel="stylesheet" href="kit.css">
-  <link rel="stylesheet" href="fx.css"><link rel="stylesheet" href="fx-world.css">
+  <link rel="stylesheet" href="fx.css"><link rel="stylesheet" href="fx-world.css"><link rel="stylesheet" href="fx-live.css"><link rel="stylesheet" href="page.css">
   <style>:root { --accent: #4f46e5; --fx-2: #06b6d4; --fx-3: #22c55e; --on-accent: #fff; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --accent: #a5b4fc; --on-accent: #0f0e0c; } }</style>
 <style id="fx-look">:root[data-look] { --font: 'Inter', system-ui, -apple-system, "Segoe UI", sans-serif; --fx-display: 'Sora', system-ui, sans-serif; --mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; --fx-display-weight: 700; --fx-tracking: -0.035em; --fx-title-case: none; --fx-radius: 0px; --fx-hero-radius: 0px; --fx-control-radius: 0px; --accent: #7963d2; --accent-hover: #6851bd; --accent-soft: #f1f0ff; --accent-glow: rgb(121 99 210 / 0.16); --on-accent: #ffffff; --fx-2: #8d8c07; --fx-3: #c87bdd; --bg: #f9f8ff; --bg-elevated: #fdfdff; --surface: #fefeff; --surface-2: #f3f2fd; --surface-3: #eaeaf6; --border: #dddcea; --border-strong: #c3c2d1; --line: #dddcea; }
 @media (prefers-color-scheme: dark) { :root[data-look]:not([data-theme="light"]) { --accent: #a08ffb; --accent-hover: #b2a7fe; --accent-soft: rgb(160 143 251 / 0.14); --accent-glow: rgb(160 143 251 / 0.2); --on-accent: #110f1e; --fx-2: #b8b83f; --fx-3: #e49ff7; --bg: #0f0e18; --bg-elevated: #16141f; --surface: #191824; --surface-2: #21202d; --surface-3: #2b2937; --border: #302f3a; --border-strong: #42414d; --line: #302f3a; } }
 :root[data-look][data-theme="dark"] { --accent: #a08ffb; --accent-hover: #b2a7fe; --accent-soft: rgb(160 143 251 / 0.14); --accent-glow: rgb(160 143 251 / 0.2); --on-accent: #110f1e; --fx-2: #b8b83f; --fx-3: #e49ff7; --bg: #0f0e18; --bg-elevated: #16141f; --surface: #191824; --surface-2: #21202d; --surface-3: #2b2937; --border: #302f3a; --border-strong: #42414d; --line: #302f3a; }</style>
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js" data-fx>
-<link rel="modulepreload" href="fx3d.js" data-fx>
+<link rel="modulepreload" href="vendor/motion.js">
 <link rel="canonical" href="https://umer-78.github.io/ai-feature-flags/">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%237963d2'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='700'>A</text></svg>">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "AI Feature Flags · Umer Hashmi", "url": "https://umer-78.github.io/ai-feature-flags/", "applicationCategory": "DeveloperApplication", "operatingSystem": "Any (runs in a web browser)", "isAccessibleForFree": true, "author": {"@type": "Person", "name": "Umer Hashmi", "url": "https://umer-78.github.io/"}, "description": "Canary rollouts for model upgrades with an always-valid sequential test: roll a real upgrade out in your browser and watch the guardrails.", "image": "https://umer-78.github.io/ai-feature-flags/og.jpg", "sameAs": "https://github.com/umer-78/ai-feature-flags"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "AI Feature Flags · Umer Hashmi", "url": "https://umer-78.github.io/ai-feature-flags/", "applicationCategory": "DeveloperApplication", "operatingSystem": "Any (runs in a web browser)", "isAccessibleForFree": true, "author": {"@type": "Person", "name": "Umer Hashmi", "url": "https://umer-78.github.io/"}, "description": "Release a new AI model to 1% of users, watch the evidence build and see it taken back by itself when it is worse. Runs in your browser on six real model upgrades, with a test that stays honest however often you check it.", "image": "https://umer-78.github.io/ai-feature-flags/og.jpg", "sameAs": "https://github.com/umer-78/ai-feature-flags"}</script>
 </head>
 <body>
   <div class="wrap">
     <nav class="fx-nav" aria-label="On this page"><a class="fx-home" href="https://umer-78.github.io/">← All projects</a><a class="fx-gh" href="https://github.com/umer-78/ai-feature-flags">GitHub</a></nav>
     <header class="fx-hero">
-      <span class="fx-eyebrow">LLM engineering · Python</span>
+      <span class="fx-eyebrow">Six real model upgrades</span>
       <h1>AI Feature Flags</h1>
-      <p class="lede">Feature flags for AI changes: a new model version goes to 1%, 5%, 25% and 50% of users, and rolls back on its own the moment it is measurably worse, overall or on any one task. The test stays valid however often it is checked. Below you can run a rollout of six real model upgrades, using how each version actually answered HELM Lite's questions.</p>
-      <div class="links"><a class="btn primary" href="#rollout">Run a rollout</a><a class="btn" href="https://github.com/umer-78/ai-feature-flags">Code and method</a></div>
-      <div class="fx-tags"><div><span>python</span><span>llm</span><span>feature-flags</span><span>canary</span><span>statistics</span><span>sequential-testing</span></div></div>
+      <p class="lede">A new AI model can be better on average and still break something your users need. So let 1% of them try it first, and take it back by itself the moment it is worse.</p>
+      <div class="fx-live" role="group" aria-label="Run a rollout">
+        <div class="fx-live-stats">
+          <div id="hOn"><b>0%</b><span>on the new version</span></div>
+          <div id="hBad"><b>0</b><span id="hBadNote">extra wrong answers</span></div>
+          <div id="hSeen"><b>0</b><span>requests so far</span></div>
+        </div>
+        <div class="fx-live-acts" id="ships"></div>
+        <p class="fx-live-note" id="say" aria-live="polite">Loading the recorded answers…</p>
+      </div>
     </header>
     <main>
-      <section class="kpis" id="kpis"></section>
-      <section class="card" id="rollout">
-        <h2>Roll out an upgrade</h2>
-        <p class="sub">Each request draws a question the way the bench does (only which version got it right matters, so the page carries those counts per task) and a user whose bucket decides the arm. Every 50 requests the canary checks each guardrail's evidence that the candidate is worse than control by more than the tolerance; crossing the line rolls it back. Stages last 20,000 requests.</p>
-        <div class="controls"><label for="pair">Upgrade</label><select id="pair" data-fx-step></select></div>
-        <div class="controls"><label>Guardrails</label><div id="guards"></div><label>Tolerance</label><div id="tol"></div><button class="btn primary" id="run" type="button">Run again</button></div>
+      <section class="card" id="rollout" data-nav="Rollout" data-fx-noreset>
+        <h2>Watch the evidence build</h2>
+        <p class="sub">Each line is one thing being guarded. When a line reaches the top, the data says the new version is worse there by more than you allow, and it rolls back.</p>
+        <div class="controls"><label for="pair">Upgrade</label><select id="pair"></select><label>Guard</label><div id="guards"></div><label>Allow a drop of</label><div id="tol"></div></div>
         <div class="steps" id="stages" aria-live="polite"></div>
-        <div id="ev" style="margin-top:12px"></div>
+        <div id="ev"></div>
         <div id="evKey"></div>
-        <div class="readout" id="out"></div>
+        <div class="controls"><button type="button" class="fx-act" id="again">Run it again</button><button type="button" class="fx-act" id="pause" aria-pressed="false">Pause</button><label for="speed">Speed</label><select id="speed"><option value="2000">Slow</option><option value="6000" selected>Normal</option><option value="30000">Fast</option></select></div>
+        <ul class="log" id="log"></ul>
       </section>
-      <section class="card">
-        <h2>100 replays of each upgrade</h2>
-        <p class="sub">The bench's numbers (tolerance 2 points). Extra wrong answers: those the candidate gave beyond what control would have, median over replays; a direct switch puts every request on the candidate.</p>
-        <div id="bench"></div>
+
+      <section class="card" id="own" data-nav="Your upgrade" data-fx-noreset>
+        <h2>Design your own upgrade</h2>
+        <p class="sub">Say how much better or worse a new model is at each kind of task, then release it. Small drops take longer to notice, so they reach more people first.</p>
+        <div class="sliders" id="sliders"></div>
+        <div class="controls"><button type="button" class="btn primary" id="release">Release it</button><button type="button" class="fx-act" id="flat">Set all to no change</button></div>
+        <p id="ownSay" class="muted"></p>
       </section>
-      <section class="card">
-        <h2>An identical candidate should almost never roll back</h2>
-        <p class="sub">Each of 12 versions rolled out against itself, 100 times, with no tolerance: every rollback is a false alarm. Re-running a fixed-sample test at every check (the usual dashboard) rolls back about half of them.</p>
-        <div id="aa"></div>
+
+      <section class="card split" id="who" data-nav="Who gets it?">
+        <h2>Who gets it first?</h2>
+        <p class="sub">A user's id decides, not chance, so they see the same version on every visit while the rollout stays at that size. Type any id. This is the project's own SHA-256 bucketing.</p>
+        <div class="tool">
+          <div class="controls"><label for="uid">User id</label><input class="text" id="uid" value="umer" maxlength="60" autocomplete="off" spellcheck="false"><label for="plan">Plan</label><select id="plan"><option>free</option><option>pro</option><option>enterprise</option></select><button type="button" class="fx-act" id="kill" aria-pressed="false">Kill switch</button></div>
+          <div class="ruler" id="ruler" aria-hidden="true"></div>
+          <ol class="when" id="when"></ol>
+          <p class="small muted" id="whoSay" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <section class="card" id="peek" data-nav="False alarms">
+        <h2>Why not just check a normal A/B test every hour?</h2>
+        <p class="sub">Because it cries wolf. Release a version that is identical to the old one a hundred times: every rollback is a mistake. Checking an ordinary test again and again finds "problems" about half the time.</p>
+        <button type="button" class="btn primary" id="runAA">Run 100 identical releases</button>
+        <div class="duo"><div><h3>Ordinary test, checked every 50 requests</h3><div class="dots" id="dotsN"></div><p id="sayN" class="muted"></p></div><div><h3>This project's test, checked just as often</h3><div class="dots" id="dotsV"></div><p id="sayV" class="muted"></p></div></div>
+      </section>
+
+      <section class="card" id="bench" data-nav="Results">
+        <h2>Six upgrades, a hundred releases each</h2>
+        <p class="sub">Wrong answers caused by the new version over 80,000 requests: switching everyone at once, against releasing it behind this flag with every task guarded. Gemini 1.5 Flash 002 looks worst because HELM's recording cut most of its maths answers at the first line break. The canary caught a broken setup there, not a weaker model.</p>
+        <div id="bars6"></div>
+        <details class="more"><summary>The full table</summary><div id="table"></div></details>
+      </section>
+
+      <section class="card" id="how" data-nav="How it works">
+        <h2>How it works</h2>
+        <ol class="how">
+          <li><h3>Pick the users</h3><p>A hash of the flag's name and the user's id gives a number from 0 to 9,999. Below the line, they get the new version.</p><a href="https://github.com/umer-78/ai-feature-flags/blob/main/flags/core.py">flags/core.py</a></li>
+          <li><h3>Score every answer</h3><p>Your app reports how each answer went, from 0 to 1, with the task it belongs to.</p><a href="https://github.com/umer-78/ai-feature-flags/blob/main/flags/server.py">flags/server.py</a></li>
+          <li><h3>Weigh the evidence</h3><p>A test that stays honest however often it is checked compares old and new, overall and per task.</p><a href="https://github.com/umer-78/ai-feature-flags/blob/main/flags/canary.py">flags/canary.py</a></li>
+          <li><h3>Move on, or go back</h3><p>Clean stages widen the release: 1, 5, 25, 50, then 100%. A crossed line sends everyone back at once.</p><a href="https://github.com/umer-78/ai-feature-flags/blob/main/flags/canary.py">flags/canary.py</a></li>
+        </ol>
+        <ul class="stack" aria-label="Built with"><li>Python</li><li>NumPy</li><li>SciPy</li><li>Sequential testing</li></ul>
+        <p class="small muted">The traffic is simulated from recorded outcomes: for 4,551 benchmark questions, HELM Lite shows which version of each model got the answer right. Real users' feedback is noisier and arrives later, which slows detection. The test follows Johari et al., "Peeking at A/B Tests" (2017).</p>
       </section>
     </main>
-    <footer>Built by <a href="https://github.com/umer-78">Umer Hashmi</a> · Outcomes from <a href="https://crfm.stanford.edu/helm/lite/">HELM Lite</a> (Stanford CRFM), downloaded at run time; this page holds only per-task counts of which version got a question right · Test: mixture likelihood ratio after Johari et al., “Peeking at A/B Tests” (2017) · <a href="data.json" download>Download the data behind this page</a></footer>
+    <footer>Built by <a href="https://github.com/umer-78">Umer Hashmi</a> · Outcomes from <a href="https://crfm.stanford.edu/helm/lite/">HELM Lite</a> (Stanford CRFM); this page holds only counts per task · <a href="data.json" download>Download the data</a></footer>
   </div>
   <script type="module" src="app.js"></script>
   <script type="module" src="fx.js"></script>
