@@ -6,18 +6,31 @@
 
 **Live demo:** https://umer-78.github.io/ai-feature-flags/ (roll a real model upgrade out in your browser and watch the guardrails)
 
-Feature flags for AI features. You roll out a new model or prompt to 1%, 5%, 25% and then 50% of users. Each served request is scored, and the candidate is compared against the current version while the rollout runs. If it is measurably worse, overall or on any single segment, the flag rolls back to control by itself.
+A new version of an AI model is usually better, and sometimes quietly worse at the one thing your users need. This hands it to 1% of users first, then 5%, 25% and 50%, scores every answer, and compares the two versions while the rollout runs. If the new one is measurably worse, overall or on any single kind of question, everyone goes back to the old one by itself.
 
-The rollout was replayed on real recorded answers from six model upgrades (HELM Lite). Results:
+It was replayed on real recorded answers from six model upgrades. The recordings come from [HELM Lite](https://crfm.stanford.edu/helm/lite/), Stanford's public benchmark of language models. With every kind of question guarded:
 
-- The canary rolled back all three upgrades that were clearly worse (Gemini 1.5 Flash 002, Gemini 1.0 Pro 002 and Llama 3.1 70B), in 100 of 100 replays. Users saw 5 to 42 extra wrong answers, compared with 563 to 6,574 if everyone had been switched at once.
-- Llama 3.1 scores 0.7 points lower overall but 10.9 points lower on legal questions. A guardrail on the overall score alone rolled it back in 1 of 100 replays; per-segment guardrails caught it in 100 of 100.
-- With a candidate identical to control, the always-valid test rolled back 3.8% of rollouts, under its 5% bound. Re-running an ordinary significance test every 50 requests rolled back 45.9%.
+- **Worse upgrades are taken back early.** Three of the six were worse overall or on one kind of question (Gemini 1.5 Flash 002, Gemini 1.0 Pro 002 and Llama 3.1 70B). All three were rolled back in 100 of 100 replays, after 5 to 42 extra wrong answers. Switching everyone at once would have cost 563 to 6,574.
+- **The average can hide it.** Llama 3.1 scores 0.7 points lower overall but 10.9 points lower on legal questions. Guarding only the overall score took it back in 1 of 100 replays.
+- **It rarely cries wolf.** With two identical versions it rolled back 4.2% of the time (95% interval 3.2 to 5.5%), against a 5% target. Re-running an ordinary significance test every 50 requests would have done so 51% of the time.
+- **Guarding every kind of question has a price.** Mistral Large 2407 is 5.9 points better overall and 7.3 points worse at maths. The same settings took it back in 91 of 100 replays. Whether that is right is your call, and one line in the config changes it.
+
+## The live page
+
+[The page](https://umer-78.github.io/ai-feature-flags/) runs a rollout in your browser. Pick one of the six upgrades below, or design your own with a slider per task, and watch the evidence build until the flag widens or takes it back. It also shows which version any user id would get, and runs 100 identical releases so you can count the false alarms yourself.
+
+| A rollout, stage by stage | On a phone |
+|---|---|
+| ![Evidence per task climbing to the rollback line, with the stage and the decision log](docs/screens/rollout.jpg) | <img src="docs/screens/phone.jpg" width="250" alt="A crowd of users with the first few on the new version, on a phone"> |
+
+[`docs/canary-core.js`](docs/canary-core.js) is a port of `canary.py` and of the bucketing in `core.py`. [`tests/test_browser_canary.py`](tests/test_browser_canary.py) checks it against the Python: the same 3,007 users land in the same buckets, the evidence agrees to six digits, and the same scored requests end in the same decision at the same request, for both tests and all six upgrades. The page draws questions from the per-task counts in `docs/data.json`.
+
+The page is plain HTML and ES modules with no build step. Animation is [Motion](https://motion.dev) and the crowd is [three.js](https://threejs.org), both served from [`docs/vendor`](docs/vendor).
 
 ## How it works
 
 - **Flags.** Each flag has named variants (a model, a prompt, settings) and a control and a candidate. Optional targeting rules are checked first; the first match wins. `enabled: false` is the kill switch.
-- **Sticky assignment.** A user's bucket is `sha256(flag:user) mod 10,000`, so a user gets the same variant on every request and server. Raising the rollout only moves users from control to the candidate, never back.
+- **Sticky assignment.** A user's bucket is `sha256(flag:user) mod 10,000`, so a user gets the same variant every time they ask, for as long as the rollout stays at that stage. Raising the rollout only moves users from control to the candidate, never back.
 - **Staged canary.** The rollout stays at each stage for `stage_requests` scored requests and moves to 100% after the last stage. The application reports a 0–1 score per request (task success, a thumbs up, a grader's score) and optionally a segment.
 - **Always-valid test.** The comparison is a one-sided mixture likelihood ratio (Johari et al., *Peeking at A/B Tests*, 2017), checked every 50 scored requests at every stage.
   - While the candidate is no more than `tolerance` (2 points) worse, the chance it ever fires is at most α = 5%.
@@ -60,7 +73,11 @@ Mistral Large 2407 is 5.9 points better overall and 7.3 points worse at math. Th
 
 Full tables are in `results/bench.md` and `results/summary.json`.
 
-**Limits of the replay.**
+**What the numbers hide.** Gemini 1.5 Flash 002's drop of 46 points on GSM8K isn't a weaker model. HELM's recording cut 88% of its maths answers at the first line break, before the final number (the previous version's were not cut). So the canary caught a broken setup, not a bad model. It can't tell the two apart, and for the users there is no difference, but read the answers before you blame the model.
+
+**Limits.**
+
+- One flag server holds a rollout. Its stage and counts live in that process and in its state file, so every app has to ask the same server. Two copies started from the same config would count separately and could be at different stages.
 
 - HELM questions stand in for production traffic, and each request's score is exact correctness. Real feedback is noisier and arrives later, which slows detection.
 - In the replay, a candidate's true score on a task is its score on HELM's questions for that task.
@@ -70,6 +87,7 @@ Full tables are in `results/bench.md` and `results/summary.json`.
 
 ```bash
 pip install -e '.[dev]'
+pytest -q --cov=flags   # 16 tests: assignment, the statistics, the server, the bench and the page's port
 python -m flags serve examples/flags.yaml --state state.json
 ```
 
@@ -105,7 +123,9 @@ python -m flags replay gemini-1.5-flash-001 gemini-1.5-flash-002
 #   request 10,200: rolled back: gsm8k -42.9 points
 ```
 
-Rerun the benchmark with `python -m flags bench` (about a minute once the data is cached), and the live demo's data with `python -m flags.demo`. HELM Lite's public results are downloaded on first use into `~/.cache/flags`; nothing is committed.
+Rerun the benchmark with `python -m flags bench` (about a minute once the data is cached), and the live demo's data with `python -m flags demo`. HELM Lite's public results are downloaded on first use into `~/.cache/flags`; nothing is committed.
+
+The live page has its own test in a real browser: `npm install --no-save puppeteer-core@24 axe-core@4 && node tests/page.mjs`.
 
 ## Layout
 
