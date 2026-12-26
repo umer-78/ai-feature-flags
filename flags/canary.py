@@ -18,6 +18,7 @@ combined false-rollback rate under alpha.
 """
 import math
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from scipy.special import log_ndtr, ndtr
@@ -68,7 +69,7 @@ class Canary:
     seen: int = 0
     reason: str = ""
     log: list = field(default_factory=list)
-    counts: list = None              # [guardrail][arm][requests, sum, sum of squares]; guardrail 0 is overall
+    counts: Any = None               # an array: [guardrail][arm][requests, sum, sum of squares]; guardrail 0 is overall
 
     def __post_init__(self):
         shape = (1 + len(self.segments), 2, 3)

@@ -1,17 +1,18 @@
-"""python -m flags.demo   write the live demo's data (docs/data.json): results/summary.json, plus, for every
+"""python -m flags demo   write the live demo's data (docs/data.json): results/summary.json, plus, for every
 upgrade, how many questions of each task each version got right. That joint count is all a replay
 draws from, so the page's in-browser rollout samples the same outcomes as the bench."""
 import json
 from pathlib import Path
 
-from . import data
+from . import data, replay
 from .replay import load_pool
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def build(out=ROOT / "docs"):
-    summary = json.loads((ROOT / "results" / "summary.json").read_text())
+def build(out=None):
+    out = out or ROOT / "docs"
+    summary = json.loads((replay.RESULTS / "summary.json").read_text())
     pairs = []
     for base, cand in data.config()["pairs"]:
         pool = load_pool(base, cand)
@@ -26,6 +27,3 @@ def build(out=ROOT / "docs"):
     (out / "data.json").write_text(json.dumps({"summary": summary, "pairs": pairs}, indent=1))
     print(f"wrote {out / 'data.json'}: {len(pairs)} upgrades")
 
-
-if __name__ == "__main__":
-    build()
