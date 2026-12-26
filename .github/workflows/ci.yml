@@ -23,6 +23,17 @@ jobs:
           path: ~/.cache/flags
           key: flags-${{ hashFiles('flags/versions.yaml') }}
       - run: pip install -e '.[dev]'
-      - run: pytest -q
+      - name: Types
+        run: mypy flags
+      - name: Tests, with coverage
+        run: pytest -q --cov=flags
       # a rollout replayed on recorded answers: the Gemini 1.5 Flash upgrade that lost 8 points
       - run: python -m flags replay gemini-1.5-flash-001 gemini-1.5-flash-002
+
+  page:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm install --no-save puppeteer-core@24 axe-core@4
+      - name: The live page in a real browser, laptop and phone, both themes, without 3D and without data
+        run: node tests/page.mjs
