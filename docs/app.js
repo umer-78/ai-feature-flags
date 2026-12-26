@@ -1,129 +1,156 @@
-import { $, bars, esc, fail, int, kpis, legend, load, pct, seg, select, table, xy } from './kit.js';
+import { $, esc, fail, int, legend, load, pct, put, seg, select, table, xy } from './kit.js';
+import { BUCKETS, Canary, bucket, evaluate, traffic } from './canary-core.js';
 
-// The canary from flags/canary.py, in the browser: same test, stages, check interval and minimum sample.
-const TAU = 0.05, MIN_N = 20, ALPHA = 0.05, CHECK = 50, STAGES = [1, 5, 25, 50], PER_STAGE = 20000, POINT = 400, FLOOR = -4;
+const FLAG = 'answer-model', STAGES = [1, 5, 25, 50], PER = 20_000, HORIZON = 80_000, FLOOR = -4, POINT = 400, CROWD = 1000;
+const live = (globalThis.fxLive ||= {}), dataReady = load();
+const buckets = Uint16Array.from({ length: 20_000 }, (_, i) => bucket(FLAG, `u${i}`));     // the bench's population
+live.users = [...buckets.slice(0, CROWD)];
+live.asks = [];
+live.ready = dataReady.then(() => {}, () => {});
 
-function erfc(x) {   // Numerical Recipes' erfcc: fractional error under 1.2e-7, tails included
-  const z = Math.abs(x), t = 1 / (1 + 0.5 * z);
-  const r = t * Math.exp(-z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
-  return x >= 0 ? r : 2 - r;
-}
-const logNdtr = (z) => (z < -20 ? -0.5 * z * z - Math.log(-z) - 0.5 * Math.log(2 * Math.PI) + Math.log(1 - 1 / (z * z)) : Math.log(0.5 * erfc(-z / Math.SQRT2)));
-
-function evidence([[n0, s0, q0], [n1, s1, q1]], tol) {
-  if (n0 < MIN_N || n1 < MIN_N) return { llr: -Infinity, d: 0 };
-  const mean = (s0 + s1) / (n0 + n1), v = ((q0 + q1) / (n0 + n1) - mean * mean) * (1 / n0 + 1 / n1);
-  if (!(v > 1e-12)) return { llr: -Infinity, d: 0 };
-  const d = s1 / n1 - s0 / n0, t2 = TAU * TAU, x = d + tol;
-  return { llr: 0.5 * Math.log(v / (v + t2)) + (t2 * x * x) / (2 * v * (v + t2)) + Math.LN2 + logNdtr((-x * TAU) / Math.sqrt(v * (v + t2))), d };
-}
-
-function mulberry32(a) {
-  return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-
-function rollout(pair, segments, tol, seed) {
-  const combos = [];
-  pair.tasks.forEach((t, i) => { for (const [k, b, c] of [['both', 1, 1], ['broke', 1, 0], ['fixed', 0, 1], ['neither', 0, 0]]) if (t[k]) combos.push({ i, b, c, w: t[k] }); });
-  let acc = 0;
-  const cum = combos.map((x) => (acc += x.w));
-  const names = ['overall', ...(segments ? pair.tasks.map((t) => t.task) : [])];
-  const counts = names.map(() => [[0, 0, 0], [0, 0, 0]]);
-  const rnd = mulberry32(seed), thr = Math.log(names.length / ALPHA);
-  const s = { names, thr, seen: 0, stage: 0, status: 'running', served: 0, extra: 0, reason: '', history: names.map(() => []), at: null };
-  s.step = (n) => {
-    for (let k = 0; k < n && s.status === 'running'; k++) {
-      const r = rnd() * acc;
-      let lo = 0, hi = cum.length - 1;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] > r) hi = mid; else lo = mid + 1; }
-      const q = combos[lo], arm = rnd() * 10000 < STAGES[s.stage] * 100 ? 1 : 0, score = arm ? q.c : q.b;
-      for (const g of segments ? [0, 1 + q.i] : [0]) { const c = counts[g][arm]; c[0] += 1; c[1] += score; c[2] += score * score; }
-      if (arm) { s.served += 1; s.extra += q.b - q.c; }
-      s.seen += 1;
-      if (s.seen % CHECK === 0) {
-        const ev = counts.map((c) => evidence(c, tol));
-        if (s.seen % POINT === 0) ev.forEach((e, g) => s.history[g].push({ x: s.seen, y: Math.max(FLOOR, Math.min(thr + 4, e.llr)) }));
-        const hit = ev.map((e, g) => [names[g], e]).filter(([, e]) => e.llr >= thr);
-        if (hit.length) {
-          s.status = 'rolled_back';
-          s.at = s.seen;
-          s.reason = 'on ' + hit.map(([g, e]) => `${g} (observed ${(100 * e.d).toFixed(1)} points)`).join(', ');
-          ev.forEach((e, g) => s.history[g].push({ x: s.seen, y: Math.max(FLOOR, Math.min(thr + 4, e.llr)) }));
-        }
-      }
-      if (s.status === 'running' && s.seen === (s.stage + 1) * PER_STAGE) {
-        s.stage += 1;
-        if (s.stage === STAGES.length) s.status = 'promoted';
-      }
-    }
-  };
-  return s;
-}
+const TASK = { gsm8k: 'School maths', legalbench: 'Legal', math: 'Hard maths', mmlu: 'General knowledge', openbookqa: 'Science', medqa: 'Medical' };
+const NAME = (id) => id.replace(/-instruct|-turbo/g, '').replace(/-(\d{4})-(\d\d)-(\d\d)$/, ' ($1-$2-$3)').replace(/^gpt-/, 'GPT-').replace(/-(?=[a-z\d])/g, ' ').replace(/^GPT /, 'GPT-').replace(/(^|\s)([a-z])/g, (m, x, y) => x + y.toUpperCase()).replace(/(\d)b\b/g, '$1B').replace(/\((\d+) (\d+) (\d+)\)/, '($1-$2-$3)');
+const nice = (t) => TASK[t] || (t === 'overall' ? 'Overall' : t);
 
 try {
-  const { summary, pairs } = await load();
-  const aa = Object.fromEntries(summary.identical.map((r) => [`${r.method}/${r.guardrails}`, r]));
-  const bad = summary.upgrades.find((u) => u.candidate === 'gemini-1.5-flash-002' && u.guardrails === 'segments');
-  kpis($('#kpis'), [
-    { label: 'False rollbacks, this test', value: pct(aa['always_valid/overall'].false_rollbacks / aa['always_valid/overall'].runs), note: 'identical candidate, 1,200 rollouts; target under 5%' },
-    { label: 'Same, re-checked fixed test', value: pct(aa['naive/overall'].false_rollbacks / aa['naive/overall'].runs), note: 'a z-test re-run every 50 requests' },
-    { label: 'Worst upgrade caught', value: `${bad.rolled_back}/${bad.runs}`, note: `Gemini 1.5 Flash 002, after a median ${int(bad.median_served)} candidate requests` },
-    { label: 'Upgrades replayed', value: String(pairs.length), note: '100 rollouts each, 80,000 requests' },
-  ]);
+  const { summary, pairs } = await dataReady;
+  const find = (c) => pairs.findIndex((p) => p.candidate === c), size = (t) => t.both + t.broke + t.fixed + t.neither;
+  const drop = (p) => { const n = p.tasks.reduce((a, t) => a + size(t), 0), e = p.tasks.reduce((a, t) => a + t.broke - t.fixed, 0); return e / n; };
+  const state = { pair: pairs[find('gemini-1.5-flash-002')], guard: true, tol: 0.02, seed: 1, speed: 6000, all: false, paused: false };
+  let sim = null, raf = 0, last = 0;
 
-  let pair = pairs[2], segments = true, tol = 0.02, seed = 1, sim = null, raf = 0;
-  const colors = ['var(--text)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--accent)'];
-  const direct = (p) => { const t = p.tasks.reduce((a, x) => ({ n: a.n + x.both + x.broke + x.fixed + x.neither, e: a.e + x.broke - x.fixed }), { n: 0, e: 0 }); return (80000 * t.e) / t.n; };
-
-  function paint() {
-    const s = sim, done = s.status !== 'running';
-    $('#stages').innerHTML = [...STAGES, 100].map((p, i) => `<span class="step${(s.status === 'promoted' ? i === STAGES.length : i === s.stage && s.status === 'running') ? ' on' : ''}">${p}%</span>`).join('<span class="muted">→</span>') +
-      (s.status === 'rolled_back' ? ' <span class="pill no">rolled back at stage ' + STAGES[s.stage] + '%</span>' : s.status === 'promoted' ? ' <span class="pill ok">promoted to everyone</span>' : '');
-    const series = s.names.map((n, g) => ({ name: n, color: colors[g % colors.length], width: g ? 1.6 : 2.6, points: s.history[g].length ? s.history[g] : [{ x: 0, y: FLOOR }] }));
-    xy($('#ev'), {
-      label: 'Evidence that the candidate is worse, by requests', height: 260, series, marginRight: 20,
-      x: { min: 0, max: Math.min(STAGES.length, s.stage + 1) * PER_STAGE, fmt: (v) => (v ? `${v / 1000}k` : '0'), label: 'requests' },
-      y: { min: FLOOR, max: s.thr + 4, fmt: (v) => v.toFixed(0), label: 'log likelihood ratio' },
-      hline: { y: s.thr, label: `roll back (log ${s.names.length}/α)` },
-      vline: s.at ? { x: s.at, label: `rolled back at ${int(s.at)}` } : null,
-    });
-    legend($('#evKey'), series);
-    $('#out').innerHTML = `<div>Requests so far<b>${int(s.seen)}</b><span class="muted small">${done ? (s.status === 'promoted' ? 'all four stages passed' : esc(s.reason)) : `stage ${STAGES[s.stage]}%`}</span></div>` +
-      `<div>Served by the candidate<b>${int(s.served)}</b><span class="muted small">requests that reached the new version</span></div>` +
-      `<div>Extra wrong answers<b>${int(s.extra)}</b><span class="muted small">switching everyone at once: ${int(direct(pair))} over 80,000</span></div>`;
-  }
-
-  function start() {
+  // ---- a rollout ----
+  function start(changes = {}) {
+    Object.assign(state, { all: false, paused: false }, changes);
+    put($('#pause'), 'Pause'); $('#pause').setAttribute('aria-pressed', 'false');
+    const p = state.pair, c = new Canary(state.all ? { stages: [100], stage_requests: HORIZON, tolerance: 1, segments: [] } : { stages: STAGES, stage_requests: PER, tolerance: state.tol, segments: state.guard ? p.tasks.map((t) => t.task) : [] });
+    sim = live.sim = { c, all: state.all, next: traffic(p.tasks, buckets, state.seed), served: 0, extra: 0, hist: c.guardrails.map(() => []), at: null };
+    $('#log').innerHTML = '';
+    logged = 0;
     cancelAnimationFrame(raf);
-    sim = rollout(pair, segments, tol, seed);
-    const tick = () => { sim.step(1200); paint(); if (sim.status === 'running') raf = requestAnimationFrame(tick); };
-    tick();
+    last = 0;
+    raf = requestAnimationFrame(frame);
+    draw();
+  }
+  function step(n) {
+    const { c } = sim;
+    for (let k = 0; k < n && c.state === 'running'; k++) {
+      const q = sim.next(), arm = q.bucket < c.percent * 100 ? 1 : 0;
+      if (arm) { sim.served++; sim.extra += q.old - q.now; }
+      if (q.user < CROWD && live.asks.length < 60) live.asks.push([q.user, arm && q.old > q.now]);
+      c.record(arm, arm ? q.now : q.old, q.task);
+      if (c.seen % POINT === 0 || c.state === 'rolled_back') c.look().forEach((e, g) => sim.hist[g].push({ x: c.seen, y: Math.max(FLOOR, Math.min(c.line + 3, e.llr)) }));
+    }
+  }
+  let owed = 0;
+  function frame(now) {
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0.016;
+    last = now;
+    if (!state.paused && !document.hidden) { owed += dt * state.speed; const n = Math.floor(owed); owed -= n; step(n); draw(); }
+    if (sim.c.state === 'running') raf = requestAnimationFrame(frame); else end();
+  }
+  const COLORS = ['var(--text)', 'var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)'];
+  let logged = 0;
+  function draw() {
+    const { c } = sim, back = c.state === 'rolled_back';
+    put($('#hOn b'), `${c.percent}%`); $('#hOn').className = back ? 'bad' : c.state === 'promoted' ? 'good' : '';
+    put($('#hBad b'), int(sim.extra)); $('#hBad').className = sim.extra > 0 ? 'bad' : sim.extra < 0 ? 'good' : '';
+    put($('#hBadNote'), sim.extra < 0 ? 'wrong answers (fewer)' : 'extra wrong answers');
+    put($('#hSeen b'), int(c.seen));
+    if (sim.all) return;
+    $('#stages').innerHTML = [...STAGES, 100].map((p, i) => { const at = c.state === 'promoted' ? STAGES.length : c.stage; return `<span class="step ${i < at ? 'done' : i === at ? (back ? 'back' : 'on') : ''}">${p}%${i === at && c.state === 'running' ? `<i style="width:${(100 * (c.seen % PER)) / PER}%"></i>` : ''}</span>`; }).join('');
+    const top = c.line, series = c.guardrails.map((g, i) => ({ name: nice(g), color: COLORS[i % COLORS.length], width: i ? 1.8 : 2.8, points: sim.hist[i].length ? sim.hist[i] : [{ x: 0, y: FLOOR }] }));
+    xy($('#ev'), {
+      label: 'Evidence that the new version is worse, by requests', height: 280, series, marginRight: 20, tip: c.state !== 'running',
+      x: { min: 0, max: Math.min(STAGES.length, c.stage + 1) * PER, fmt: (v) => (v ? `${v / 1000}k` : '0'), label: 'requests' },
+      y: { min: FLOOR, max: top + 3, fmt: () => '', label: 'evidence it is worse' }, hline: { y: top, label: 'roll back' },
+      bands: STAGES.slice(0, c.stage + 1).map((p, i) => ({ x0: i * PER, x1: (i + 1) * PER, label: `${p}%`, color: i % 2 ? 'color-mix(in srgb, var(--accent) 6%, transparent)' : 'transparent' })),
+      vline: back ? { x: c.seen, label: `rolled back at ${int(c.seen)}` } : null,
+    });
+    if (!$('#evKey').dataset.k || $('#evKey').dataset.k !== c.guardrails.join()) { $('#evKey').dataset.k = c.guardrails.join(); legend($('#evKey'), series); }
+    for (; logged < c.log.length; logged++) { const l = c.log[logged]; $('#log').insertAdjacentHTML('afterbegin', `<li><b>${int(l.at)}</b> ${esc(l.event.replace(/^stage (\d+)%/, 'Nothing wrong so far, so $1% of users get it').replace('promoted to 100%', 'Every stage passed, so everyone gets it').replace(/^rolled back: /, 'Rolled back: ').replace(/\b(gsm8k|legalbench|math|mmlu|openbookqa|overall)\b/g, (t) => nice(t).toLowerCase()))}</li>`); }
+    if (c.state === 'running') put($('#say'), `${NAME(state.pair.base)} to ${NAME(state.pair.candidate)}. Released to ${c.percent}% of users, checked every 50 requests.`);
+  }
+  function end() {
+    draw();
+    const { c } = sim, d = Math.round(HORIZON * drop(state.pair)), who = NAME(state.pair.candidate);
+    put($('#say'), sim.all ? `${who} went to everyone at once: ${sim.extra >= 0 ? `${int(sim.extra)} answers went wrong that the old version had right.` : `${int(-sim.extra)} fewer wrong answers. It went well this time, but nothing would have caught it if not.`}`
+      : c.state === 'rolled_back' ? `Taken back after ${int(c.seen)} requests, for being worse at ${c.fired.map((f) => (f === 'overall' ? 'the job overall' : nice(f).toLowerCase())).join(' and ')}. ${d > 0 ? `${int(Math.max(0, sim.extra))} extra wrong answer${sim.extra === 1 ? '' : 's'}, not about ${int(d)}.` : 'It is better on average, but that average hid a loss.'}`
+      : `Every stage passed, so everyone gets it. ${sim.extra < 0 ? `${int(-sim.extra)} fewer wrong answers on the way.` : `It cost ${int(sim.extra)} extra wrong answers on the way.`}`);
+    if (state.own) put($('#ownSay'), $('#say').textContent);
   }
 
-  select($('#pair'), pairs.map((p, i) => [i, `${p.base} → ${p.candidate}`]), 2, (i) => { pair = pairs[+i]; if (sim) start(); });
-  seg($('#guards'), [['1', 'overall + each task'], ['0', 'overall only']], '1', (v) => { segments = v === '1'; if (sim) start(); });
-  seg($('#tol'), [['0', '0'], ['0.01', '1 pt'], ['0.02', '2 pts'], ['0.05', '5 pts']], '0.02', (v) => { tol = +v; if (sim) start(); });
-  $('#run').onclick = () => { seed += 1; start(); };
+  // ---- the buttons ----
+  const SHIPS = [['Release a worse model', 'gemini-1.5-flash-002', {}], ['Release a better one', 'gemini-1.5-pro-002', {}], ['Better, with one flaw', 'mistral-large-2407', {}], ['Give the worse one to everyone', 'gemini-1.5-flash-002', { all: true }]];
+  $('#ships').innerHTML = SHIPS.map(([t, , o], i) => `<button type="button" class="fx-act ${o.all ? 'hot' : ''}" data-ship="${i}">${t}</button>`).join('');
+  const go = (i, more = {}) => { $('#pair').value = i; state.seed += 1; start({ pair: pairs[i], own: false, ...more }); };
+  $('#ships').onclick = (e) => { const b = e.target.closest('[data-ship]'); if (b) { const [, c, o] = SHIPS[b.dataset.ship]; const i = find(c); go(i < 0 ? 0 : i, { guard: true, tol: 0.02, ...o }); } };
+  select($('#pair'), pairs.map((p, i) => [i, `${NAME(p.base)} to ${NAME(p.candidate)}`]), find('gemini-1.5-flash-002'), (i) => { if (sim) go(+i); });
+  seg($('#guards'), [['1', 'Every task'], ['0', 'Overall only']], '1', (v) => { state.guard = v === '1'; if (sim) start(); });
+  seg($('#tol'), [['0', 'None'], ['0.01', '1 pt'], ['0.02', '2 pts'], ['0.05', '5 pts']], '0.02', (v) => { state.tol = +v; if (sim) start(); });
+  $('#again').onclick = () => { state.seed += 1; start(); };
+  $('#pause').onclick = () => { if (sim.c.state !== 'running') return; state.paused = !state.paused; put($('#pause'), state.paused ? 'Carry on' : 'Pause'); $('#pause').setAttribute('aria-pressed', state.paused); };
+  $('#speed').onchange = (e) => { state.speed = +e.target.value; };
+
+  // ---- your own upgrade: move each task's score, keeping the old version's record ----
+  const base = pairs[find('gemini-1.5-pro-002')], own = Object.fromEntries(base.tasks.map((t) => [t.task, 0]));
+  own.math = -8; own.mmlu = 3;
+  const made = () => ({ base: base.base, candidate: 'your-upgrade', tasks: base.tasks.map((t) => { const n = size(t), right = t.both + t.broke, want = Math.max(0, Math.min(n, right + (own[t.task] / 100) * n)), churn = Math.min(0.02 * n, right, n - want, want, n - right), now = Math.max(0, want - right) + churn, lost = Math.max(0, right - want) + churn; return { task: t.task, both: right - lost, broke: lost, fixed: now, neither: n - right - now }; }) });
+  $('#sliders').innerHTML = base.tasks.map((t) => `<label><span>${esc(nice(t.task))}<small>old version: ${pct((t.both + t.broke) / size(t), 0)} right</small></span><input type="range" min="-20" max="10" step="1" value="${own[t.task]}" data-t="${t.task}"><output></output></label>`).join('');
+  const showOwn = () => { document.querySelectorAll('#sliders input').forEach((i) => { const v = +i.value; own[i.dataset.t] = v; const o = i.nextElementSibling; o.textContent = v ? `${Math.abs(v)} points ${v > 0 ? 'better' : 'worse'}` : 'no change'; o.className = v > 0 ? 'ok' : v < 0 ? 'no' : ''; }); };
+  $('#sliders').oninput = showOwn;
+  $('#flat').onclick = () => { document.querySelectorAll('#sliders input').forEach((i) => { i.value = 0; }); showOwn(); };
+  $('#release').onclick = () => { const p = made(); state.seed += 1; put($('#ownSay'), 'Released. The result appears here in a few seconds, and on the chart above.'); start({ pair: p, own: true }); };
+  showOwn();
+
+  // ---- who gets it ----
+  const flag = { name: FLAG, enabled: true, rules: [{ if: { plan: 'enterprise' }, serve: 'control' }] };
+  function whoIs() {
+    const id = $('#uid').value.trim() || 'anonymous', b = bucket(FLAG, id), at = [...STAGES, 100], plan = $('#plan').value;
+    $('#ruler').innerHTML = `${at.map((p, i) => { const a = i ? at[i - 1] : 0; return `<i style="left:${Math.sqrt(a) * 10}%;width:${(Math.sqrt(p) - Math.sqrt(a)) * 10}%"><span>${p}%</span></i>`; }).join('')}<b style="left:${Math.sqrt(b / 100) * 10}%"></b>`;
+    $('#when').innerHTML = at.map((p) => { const [v, why] = evaluate(flag, id, { plan }, p); return `<li class="${v === 'candidate' ? 'new' : ''}"><span>At ${p}%</span><b>${v === 'candidate' ? 'new version' : 'old version'}</b><small>${why.startsWith('rule') ? 'enterprise rule' : why === 'flag off' ? 'switched off' : ''}</small></li>`; }).join('');
+    const first = at.find((p) => b < p * 100);
+    $('#whoSay').innerHTML = `<code>${esc(id)}</code> lands in bucket ${int(b)} of ${int(BUCKETS)}. ${!flag.enabled ? 'The kill switch is on, so everyone gets the old version.' : plan === 'enterprise' ? 'A rule keeps enterprise customers on the old version, whatever the bucket.' : `They join when the release reaches ${first}%, and stay in from then on.`}`;
+  }
+  $('#uid').oninput = whoIs;
+  $('#plan').onchange = whoIs;
+  $('#kill').onclick = () => { flag.enabled = !flag.enabled; $('#kill').setAttribute('aria-pressed', !flag.enabled); whoIs(); };
+  live.who = (i) => { $('#uid').value = `u${i}`; whoIs(); $('#who').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  whoIs();
+
+  // ---- a hundred identical releases ----
+  const rec = Object.fromEntries(summary.identical.map((r) => [`${r.method}/${r.guardrails}`, r])), aa = pairs[0].tasks.map((t) => ({ task: t.task, both: t.both + t.broke, broke: 0, fixed: 0, neither: t.fixed + t.neither }));
+  const rate = (k) => pct(rec[k].false_rollbacks / rec[k].runs);
+  const blank = () => { for (const id of ['#dotsN', '#dotsV']) $(id).innerHTML = '<i></i>'.repeat(100); put($('#sayN'), `Recorded over 1,200 releases: ${rate('naive/overall')} false alarms.`); put($('#sayV'), `Recorded over 1,200 releases: ${rate('always_valid/overall')} false alarms, under its 5% promise.`); };
+  blank();
+  $('#runAA').onclick = async () => {
+    const btn = $('#runAA');
+    btn.disabled = true;
+    blank();
+    const hit = { naive: 0, always_valid: 0 }, base0 = Math.floor(Math.random() * 1e9);
+    for (let k = 0; k < 100; k++) {
+      const two = ['naive', 'always_valid'].map((method) => new Canary({ stages: STAGES, stage_requests: PER, tolerance: 0, method })), next = traffic(aa, buckets, base0 + k);
+      for (let i = 0; i < HORIZON && two.some((c) => c.state === 'running'); i++) { const q = next(); for (const c of two) if (c.state === 'running') c.record(q.bucket < c.percent * 100 ? 1 : 0, q.old, null); }
+      two.forEach((c, j) => { const bad = c.state === 'rolled_back'; if (bad) hit[c.method]++; $(j ? '#dotsV' : '#dotsN').children[k].className = bad ? 'no' : 'ok'; });
+      if (k % 2) { put($('#sayN'), `${hit.naive} false alarms in ${k + 1}`); put($('#sayV'), `${hit.always_valid} false alarm${hit.always_valid === 1 ? '' : 's'} in ${k + 1}`); await new Promise((r) => { setTimeout(r); }); }
+    }
+    put($('#sayN'), `${hit.naive} false alarms in 100 here. Recorded over 1,200: ${rate('naive/overall')}.`);
+    put($('#sayV'), `${hit.always_valid} false alarm${hit.always_valid === 1 ? '' : 's'} in 100 here. Recorded over 1,200: ${rate('always_valid/overall')}.`);
+    btn.disabled = false;
+  };
+
+  // ---- the recorded bench ----
+  const ups = summary.upgrades.filter((u) => u.guardrails === 'segments').sort((a, b) => b.direct_switch_extra_wrong - a.direct_switch_extra_wrong), most = Math.max(...ups.map((u) => Math.abs(u.direct_switch_extra_wrong)));
+  $('#bars6').innerHTML = `<div class="six">${ups.map((u) => { const row = (v, cls) => `<div class="tr"><i class="${cls} ${v < 0 ? 'less' : ''}" style="width:${Math.max(0.6, (40 * Math.abs(v)) / most)}%"></i><span style="${v < 0 ? 'right' : 'left'}:calc(50% + ${(40 * Math.abs(v)) / most}% + 8px)">${int(v)}</span></div>`; return `<div class="up"><div><b>${esc(NAME(u.candidate))}</b><small>${u.rolled_back} of ${u.runs} taken back${u.fired.length && u.rolled_back > 5 ? `, for ${u.fired.filter((f) => f !== 'overall').map((f) => nice(f).toLowerCase()).join(', ')}` : ''}</small></div><div>${row(Math.round(u.direct_switch_extra_wrong), 'all')}${row(Math.round(u.median_extra_wrong), 'flag')}</div></div>`; }).join('')}</div>`;
+  const key = document.createElement('div');
+  $('#bars6').append(key);
+  legend(key, [{ name: 'Everyone at once', color: 'var(--bad)' }, { name: 'Behind the flag', color: 'var(--accent)' }]);
+  key.insertAdjacentHTML('beforeend', '<p class="small muted">Left of the middle means fewer wrong answers than before.</p>');
+  table($('#table'), [
+    { key: 'name', label: 'Upgrade' }, { key: 'guard', label: 'Guarding' }, { key: 'rb', label: 'Taken back', num: true }, { key: 'when', label: 'Median request', num: true }, { key: 'served', label: 'Answers by the new version', num: true }, { key: 'extra', label: 'Extra wrong', num: true }, { key: 'direct', label: 'Everyone at once', num: true },
+  ], summary.upgrades.map((u) => ({ name: `${NAME(u.base)} to ${NAME(u.candidate)}`, guard: u.guardrails === 'segments' ? 'every task' : 'overall', rb: `${u.rolled_back}/${u.runs}`, when: u.median_rollback_request ? int(u.median_rollback_request) : '–', served: int(u.median_served), extra: int(u.median_extra_wrong), direct: int(u.direct_switch_extra_wrong) })), { label: 'All twelve results' });
+
   start();
-
-  table($('#bench'), [
-    { key: 'name', label: 'Upgrade' },
-    { key: 'guardrails', label: 'Guardrails' },
-    { key: 'rb', label: 'Rolled back', num: true },
-    { key: 'when', label: 'Median rollback' },
-    { key: 'served', label: 'Candidate requests', num: true },
-    { key: 'extra', label: 'Extra wrong', num: true },
-    { key: 'direct', label: 'Direct switch', num: true },
-  ], summary.upgrades.map((u) => ({
-    name: `${u.base} → ${u.candidate}`, guardrails: u.guardrails, rb: `${u.rolled_back}/${u.runs}`,
-    when: u.median_rollback_request ? `request ${int(u.median_rollback_request)} (${u.median_rollback_stage}% stage)` : '–',
-    served: int(u.median_served), extra: int(u.median_extra_wrong), direct: int(u.direct_switch_extra_wrong),
-  })), { cls: (r) => (r.rb.startsWith('0/') ? '' : 'bad') });
-
-  bars($('#aa'), summary.identical.map((r) => ({
-    label: `${r.method === 'naive' ? 'fixed test, re-checked' : 'always-valid'} · ${r.guardrails}`, value: r.false_rollbacks / r.runs,
-    text: `${pct(r.false_rollbacks / r.runs)} (${r.false_rollbacks}/${r.runs})`, color: r.method === 'naive' ? 'var(--bad)' : 'var(--accent)',
-  })), { max: 0.6 });
 } catch (err) {
   fail(err);
 }

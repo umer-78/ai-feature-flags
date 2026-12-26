@@ -1,9 +1,11 @@
 """python -m flags replay BASE CANDIDATE [--seed N] [--overall-only]   one rollout, request by request
 python -m flags bench [--runs N]                                       every upgrade and A/A, written to results/
+python -m flags demo                                                   the live page's data, from results/
 python -m flags serve CONFIG [--port P] [--state FILE]                 the HTTP API"""
 import argparse
 import sys
 
+from . import demo
 from .canary import Canary
 from .core import Platform
 from .replay import ROLLOUT, bench, live, load_pool
@@ -25,10 +27,13 @@ def main(argv=None):
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
     s.add_argument("--state")
+    sub.add_parser("demo")
     args = ap.parse_args(argv)
 
     if args.cmd == "bench":
         print(bench(args.runs))
+    elif args.cmd == "demo":
+        demo.build()
     elif args.cmd == "serve":
         server = make_server(Platform.load(args.config, args.state), args.host, args.port)
         print(f"serving on http://{args.host}:{server.server_address[1]}")

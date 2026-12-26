@@ -12,6 +12,7 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -21,7 +22,7 @@ from .core import BUCKETS, Flag, bucket
 
 USERS = 20_000
 FLAG = "answer-model"
-ROLLOUT = {"stages": [1, 5, 25, 50], "stage_requests": 20_000}
+ROLLOUT: dict[str, Any] = {"stages": [1, 5, 25, 50], "stage_requests": 20_000}
 RESULTS = Path(__file__).resolve().parent.parent / "results"
 
 
@@ -105,52 +106,71 @@ def wilson(k, n, z=1.96):
     return max(0.0, mid - half), min(1.0, mid + half)
 
 
+def percent(x):
+    return f"{100 * x:.1f}%"
+
+
+def upgrade(base, cand, guards, runs, buckets):
+    """One upgrade replayed `runs` times: how often and when it was rolled back, and what it cost."""
+    pool, horizon = load_pool(base, cand), len(ROLLOUT["stages"]) * ROLLOUT["stage_requests"]
+    canary = Canary(**ROLLOUT, segments=pool.tasks if guards == "segments" else [])
+    replays = [fast(pool, canary, seed, buckets) for seed in range(runs)]
+    back = [r for r in replays if r["state"] == "rolled_back"]
+    middle = float(np.median([r["requests"] for r in back])) if back else None
+    # the stage the median rollback request falls in (a median of stage numbers means nothing)
+    stage = ROLLOUT["stages"][min(int(middle - 1) // ROLLOUT["stage_requests"], len(ROLLOUT["stages"]) - 1)] if middle else None
+    return {"base": base, "candidate": cand, "guardrails": guards, "control": float(pool.base.mean()), "candidate_score": float(pool.cand.mean()),
+            "rolled_back": len(back), "runs": runs, "fired": sorted({f for r in back for f in r["fired"]}),
+            "median_rollback_request": middle, "median_rollback_stage": stage,
+            "median_served": float(np.median([r["served"] for r in replays])),
+            "median_extra_wrong": float(np.median([r["extra_wrong"] for r in replays])),
+            "direct_switch_extra_wrong": float(horizon * (pool.base.mean() - pool.cand.mean()))}
+
+
+def upgrade_table(rows, runs):
+    horizon = len(ROLLOUT["stages"]) * ROLLOUT["stage_requests"]
+    lines = ["## Upgrades", "",
+             (f"{runs} replays each, {horizon:,} requests, candidate on {'/'.join(map(str, ROLLOUT['stages']))}% of users "
+              f"for {ROLLOUT['stage_requests']:,} requests per stage. Extra wrong answers: served by the candidate beyond "
+              "what control would have got wrong (median over replays); a direct switch is every request on the candidate. "
+              f"Tolerance {100 * Canary.tolerance:g} points."), "",
+             "| Upgrade | Overall | Guardrails | Rolled back | Median rollback | Candidate requests (median) | Extra wrong answers | Direct switch |",
+             "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        fired = f" ({', '.join(r['fired'])})" if r["fired"] else ""
+        when = f"request {r['median_rollback_request']:,.0f} ({r['median_rollback_stage']:g}% stage)" if r["rolled_back"] else "—"
+        lines.append(f"| {r['base']} → {r['candidate']} | {percent(r['control'])} → {percent(r['candidate_score'])} | {r['guardrails']} | "
+                     f"{r['rolled_back']}/{r['runs']}{fired} | {when} | {r['median_served']:,.0f} | {r['median_extra_wrong']:,.0f} | {r['direct_switch_extra_wrong']:,.0f} |")
+    return lines
+
+
+def identical(versions, runs, buckets):
+    """Each version against itself: every rollback is a false alarm."""
+    pools = [load_pool(v, v) for v in versions]
+    return [{"method": method, "guardrails": guards, "runs": len(pools) * runs, "false_rollbacks": sum(
+                fast(p, Canary(**ROLLOUT, method=method, tolerance=0.0, segments=p.tasks if guards == "segments" else []), 10_000 + seed, buckets)["state"] == "rolled_back"
+                for p in pools for seed in range(runs))}
+            for method in ("always_valid", "naive") for guards in ("overall", "segments")]
+
+
+def identical_table(rows, versions, runs):
+    lines = ["## Identical candidate (A/A): false rollbacks", "",
+             (f"Each of the {len(versions)} versions against itself, {runs} replays each; every rollback is a false alarm. "
+              f"Tolerance 0, so the candidate sits exactly on the line the test guards, the hardest case. Target: under {percent(Canary.alpha)}."), "",
+             "| Test | Guardrails | False rollbacks | 95% interval |", "|---|---|---|---|"]
+    label = {"always_valid": "always-valid (this project)", "naive": "fixed-sample test re-run every 50 requests"}
+    for r in rows:
+        lo, hi = wilson(r["false_rollbacks"], r["runs"])
+        lines.append(f"| {label[r['method']]} | {r['guardrails']} | {r['false_rollbacks']}/{r['runs']} ({percent(r['false_rollbacks'] / r['runs'])}) | {percent(lo)}–{percent(hi)} |")
+    return lines
+
+
 def bench(runs=100):
     cfg, buckets = data.config(), user_buckets()
-    horizon = len(ROLLOUT["stages"]) * ROLLOUT["stage_requests"]
-    pct = lambda x: f"{100 * x:.1f}%"
-    upgrades, lines = [], ["## Upgrades", "",
-        (f"{runs} replays each, {horizon:,} requests, candidate on {'/'.join(map(str, ROLLOUT['stages']))}% of users "
-        f"for {ROLLOUT['stage_requests']:,} requests per stage. Extra wrong answers: served by the candidate beyond "
-        "what control would have got wrong (median over replays); a direct switch is every request on the candidate. "
-        f"Tolerance {100 * Canary.tolerance:g} points."), "",
-        "| Upgrade | Overall | Guardrails | Rolled back | Median rollback | Candidate requests (median) | Extra wrong answers | Direct switch |",
-        "|---|---|---|---|---|---|---|---|"]
-    for base, cand in cfg["pairs"]:
-        pool = load_pool(base, cand)
-        for guards in ("overall", "segments"):
-            canary = Canary(**ROLLOUT, segments=pool.tasks if guards == "segments" else [])
-            rs = [fast(pool, canary, seed, buckets) for seed in range(runs)]
-            back = [r for r in rs if r["state"] == "rolled_back"]
-            fired = sorted({f for r in back for f in r["fired"]})
-            row = {"base": base, "candidate": cand, "guardrails": guards, "control": float(pool.base.mean()),
-                   "candidate_score": float(pool.cand.mean()), "rolled_back": len(back), "runs": runs, "fired": fired,
-                   "median_rollback_request": float(np.median([r["requests"] for r in back])) if back else None,
-                   # the stage the median rollback request falls in (a median of stage numbers means nothing)
-                   "median_rollback_stage": ROLLOUT["stages"][min(int(np.median([r["requests"] for r in back]) - 1) // ROLLOUT["stage_requests"], len(ROLLOUT["stages"]) - 1)] if back else None,
-                   "median_served": float(np.median([r["served"] for r in rs])),
-                   "median_extra_wrong": float(np.median([r["extra_wrong"] for r in rs])),
-                   "direct_switch_extra_wrong": float(horizon * (pool.base.mean() - pool.cand.mean()))}
-            upgrades.append(row)
-            when = (f"request {row['median_rollback_request']:,.0f} ({row['median_rollback_stage']:g}% stage)" if back else "—")
-            lines.append(f"| {base} → {cand} | {pct(row['control'])} → {pct(row['candidate_score'])} | {guards} | "
-                         f"{len(back)}/{runs}{' (' + ', '.join(fired) + ')' if fired else ''} | {when} | "
-                         f"{row['median_served']:,.0f} | {row['median_extra_wrong']:,.0f} | {row['direct_switch_extra_wrong']:,.0f} |")
-    aa, versions = [], list(cfg["versions"])
-    lines += ["", "## Identical candidate (A/A): false rollbacks", "",
-              (f"Each of the {len(versions)} versions against itself, {runs} replays each; every rollback is a false alarm. "
-              f"Tolerance 0, so the candidate sits exactly on the line the test guards, the hardest case. Target: under {pct(Canary.alpha)}."), "",
-              "| Test | Guardrails | False rollbacks | 95% interval |", "|---|---|---|---|"]
-    pools = [load_pool(v, v) for v in versions]
-    for method, label in (("always_valid", "always-valid (this project)"), ("naive", "fixed-sample test re-run every 50 requests")):
-        for guards in ("overall", "segments"):
-            k = sum(fast(p, Canary(**ROLLOUT, method=method, tolerance=0.0, segments=p.tasks if guards == "segments" else []),
-                         10_000 + seed, buckets)["state"] == "rolled_back" for p in pools for seed in range(runs))
-            n = len(pools) * runs
-            lo, hi = wilson(k, n)
-            aa.append({"method": method, "guardrails": guards, "false_rollbacks": k, "runs": n})
-            lines.append(f"| {label} | {guards} | {k}/{n} ({pct(k / n)}) | {pct(lo)}–{pct(hi)} |")
+    upgrades = [upgrade(base, cand, guards, runs, buckets) for base, cand in cfg["pairs"] for guards in ("overall", "segments")]
+    aa = identical(cfg["versions"], runs, buckets)
+    text = "\n".join([*upgrade_table(upgrades, runs), "", *identical_table(aa, cfg["versions"], runs)])
     RESULTS.mkdir(exist_ok=True)
-    (RESULTS / "bench.md").write_text("\n".join(lines) + "\n")
+    (RESULTS / "bench.md").write_text(text + "\n")
     (RESULTS / "summary.json").write_text(json.dumps({"rollout": ROLLOUT, "upgrades": upgrades, "identical": aa}, indent=1))
-    return "\n".join(lines)
+    return text
